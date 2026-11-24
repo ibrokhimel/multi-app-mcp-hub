@@ -25,7 +25,7 @@
       "enabled": true,
       "transport": "stdio",
       "command": "node",
-      "args": ["packages/reports-server/dist/index.js"],
+      "args": ["${PROJECT_ROOT}/packages/reports-server/dist/index.js"],
       "env": { "REPORTS_OUTPUT_DIR": "${REPORTS_OUTPUT_DIR}" },
       "approval": "writes"
     },
