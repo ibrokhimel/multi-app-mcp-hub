@@ -7,8 +7,13 @@
       "enabled": true,
       "transport": "stdio",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem@2.4.0", "${FS_SANDBOX_DIR}"],
-      "approval": "writes"
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem@2.4.0",
+        "${FS_SANDBOX_DIR}"
+      ],
+      "approval": "writes",
+      "description": "Read and write files inside the demo sandbox folder."
     },
     {
       "id": "github",
@@ -16,8 +21,11 @@
       "enabled": true,
       "transport": "http",
       "url": "https://api.githubcopilot.com/mcp/",
-      "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" },
-      "approval": "writes"
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_TOKEN}"
+      },
+      "approval": "writes",
+      "description": "GitHub repositories, issues and pull requests (uses your gh CLI login)."
     },
     {
       "id": "reports",
@@ -25,18 +33,29 @@
       "enabled": true,
       "transport": "stdio",
       "command": "node",
-      "args": ["${PROJECT_ROOT}/packages/reports-server/dist/index.js"],
-      "env": { "REPORTS_OUTPUT_DIR": "${REPORTS_OUTPUT_DIR}" },
-      "approval": "writes"
+      "args": [
+        "${PROJECT_ROOT}/packages/reports-server/dist/index.js"
+      ],
+      "env": {
+        "REPORTS_OUTPUT_DIR": "${REPORTS_OUTPUT_DIR}"
+      },
+      "approval": "writes",
+      "description": "Creates structured Markdown and Word reports (own server)."
     },
     {
       "id": "freecad",
-      "name": "FreeCAD (Task 01)",
-      "enabled": false,
+      "name": "FreeCAD (own server, Task 01)",
+      "enabled": true,
       "transport": "stdio",
-      "command": "${FREECAD_MCP_COMMAND}",
-      "args": [],
-      "approval": "writes"
+      "command": "uv",
+      "args": [
+        "--directory",
+        "${FREECAD_MCP_DIR}",
+        "run",
+        "freecad-ai-mcp"
+      ],
+      "approval": "writes",
+      "description": "Parametric CAD modeling in a running FreeCAD (needs FreeCAD open with the AI Bridge addon)."
     }
   ]
 }

@@ -8,11 +8,12 @@ const execFileAsync = promisify(execFile);
 export type Variables = Record<string, string>;
 
 /** Variables whose values are paths; resolved to absolute paths against the project root. */
-const PATH_VARS = new Set(['FS_SANDBOX_DIR', 'REPORTS_OUTPUT_DIR']);
+const PATH_VARS = new Set(['FS_SANDBOX_DIR', 'REPORTS_OUTPUT_DIR', 'FREECAD_MCP_DIR']);
 
 const DEFAULTS: Variables = {
   FS_SANDBOX_DIR: 'demo/sandbox',
   REPORTS_OUTPUT_DIR: 'demo/sandbox/output',
+  FREECAD_MCP_DIR: '../01-freecad-mcp/mcp_server',
 };
 
 /** Minimal .env parser: KEY=value lines, `#` comments, optional surrounding quotes. */

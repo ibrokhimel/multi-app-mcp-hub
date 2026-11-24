@@ -1,0 +1,13 @@
+id,created,channel,category,priority,status,first_response_min
+T-1001,2026-11-17,email,billing,high,closed,42
+T-1002,2026-11-17,chat,login,medium,closed,6
+T-1003,2026-11-18,email,billing,high,open,128
+T-1004,2026-11-18,phone,shipping,low,closed,15
+T-1005,2026-11-19,chat,billing,medium,closed,9
+T-1006,2026-11-19,email,invoice-pdf,critical,closed,31
+T-1007,2026-11-19,chat,login,low,closed,4
+T-1008,2026-11-20,email,invoice-pdf,critical,open,210
+T-1009,2026-11-20,phone,billing,medium,closed,22
+T-1010,2026-11-21,chat,shipping,low,open,11
+T-1011,2026-11-21,email,invoice-pdf,high,closed,57
+T-1012,2026-11-22,chat,login,medium,closed,7
