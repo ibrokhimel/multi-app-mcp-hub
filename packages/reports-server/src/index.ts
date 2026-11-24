@@ -1,21 +1,12 @@
 #!/usr/bin/env node
-/**
- * Reports MCP server (stdio). Phase 1 placeholder: starts and exposes a `ping` tool.
- * Report tools are added in phase 3.
- */
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+/** Reports MCP server (stdio). Logs to stderr only; stdout is the protocol channel. */
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { createReportsServer } from './server.js';
 
-const server = new McpServer({ name: 'reports', version: '0.1.0' });
-
-server.registerTool(
-  'ping',
-  {
-    title: 'Ping',
-    description: 'Health check. Returns "pong".',
-    annotations: { readOnlyHint: true },
-  },
-  async () => ({ content: [{ type: 'text', text: 'pong' }] }),
-);
-
+const outputDir = path.resolve(process.env.REPORTS_OUTPUT_DIR || path.join(process.cwd(), 'reports-output'));
+await mkdir(outputDir, { recursive: true });
+const server = createReportsServer({ outputDir });
 await server.connect(new StdioServerTransport());
+console.error(`[reports] ready, output dir: ${outputDir}`);

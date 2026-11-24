@@ -67,9 +67,9 @@ export class Hub {
   async init(): Promise<void> {
     this.variables = await buildVariables({ rootDir: this.opts.rootDir, env: this.opts.env, githubToken: this.opts.githubToken });
     this.servers.setVariables(this.variables);
-    this.servers.load(loadRegistry(this.registryPath));
     const sandbox = this.variables.FS_SANDBOX_DIR;
     if (sandbox) mkdirSync(sandbox, { recursive: true });
+    if (this.variables.REPORTS_OUTPUT_DIR) mkdirSync(this.variables.REPORTS_OUTPUT_DIR, { recursive: true });
     this.agent = new AgentRunner({
       rootDir: this.opts.rootDir,
       workDir: sandbox,
@@ -82,6 +82,8 @@ export class Hub {
       extraInstructions: this.opts.extraInstructions,
     });
     this.emit({ type: 'state', state: 'idle' });
+    // agent exists even if the registry is invalid, so the UI can still show the error and recover
+    this.servers.load(loadRegistry(this.registryPath));
     await this.servers.connectAll();
   }
 
@@ -122,6 +124,20 @@ export class Hub {
   }
 
   // ---- servers -----------------------------------------------------------------
+
+  /** Absolute folders used by the app (sandbox = filesystem server root, reports = report output). */
+  get paths(): { root: string; sandbox: string; reports: string; registry: string } {
+    return {
+      root: this.opts.rootDir,
+      sandbox: this.variables.FS_SANDBOX_DIR ?? '',
+      reports: this.variables.REPORTS_OUTPUT_DIR ?? '',
+      registry: this.registryPath,
+    };
+  }
+
+  getServerConfig(id: string): ServerConfig {
+    return this.requireConfig(id);
+  }
 
   listServers(): ServerStatus[] {
     return this.servers.list();
