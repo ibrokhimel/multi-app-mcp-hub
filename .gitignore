@@ -16,3 +16,4 @@ coverage/
 # runtime data written by the app
 data/
 demo/sandbox/output/
+.vitest/
