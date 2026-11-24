@@ -1,0 +1,26 @@
+{
+  "name": "multi-app-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop AI assistant that drives multiple applications through MCP servers (Task 3).",
+  "workspaces": [
+    "packages/core",
+    "packages/reports-server",
+    "app"
+  ],
+  "scripts": {
+    "build": "npm run build -w packages/core -w packages/reports-server && npm run build -w app",
+    "build:libs": "npm run build -w packages/core -w packages/reports-server",
+    "dev": "npm run build:libs && npm run dev -w app",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.1"
+  }
+}

@@ -1,0 +1,18 @@
+.env
+.env.*
+!.env.example
+*.key
+node_modules/
+__pycache__/
+.venv/
+venv/
+dist/
+build/
+*.log
+out/
+coverage/
+*.tsbuildinfo
+.DS_Store
+# runtime data written by the app
+data/
+demo/sandbox/output/

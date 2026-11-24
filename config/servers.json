@@ -1,0 +1,42 @@
+{
+  "$comment": "MCP server registry. Add a server by adding an entry (or via the app's 'Add server' form). ${VAR} is resolved from the environment / token providers at startup. Paths are relative to the project root.",
+  "servers": [
+    {
+      "id": "filesystem",
+      "name": "Filesystem",
+      "enabled": true,
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem@2.4.0", "${FS_SANDBOX_DIR}"],
+      "approval": "writes"
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "enabled": true,
+      "transport": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" },
+      "approval": "writes"
+    },
+    {
+      "id": "reports",
+      "name": "Reports (own server)",
+      "enabled": true,
+      "transport": "stdio",
+      "command": "node",
+      "args": ["packages/reports-server/dist/index.js"],
+      "env": { "REPORTS_OUTPUT_DIR": "${REPORTS_OUTPUT_DIR}" },
+      "approval": "writes"
+    },
+    {
+      "id": "freecad",
+      "name": "FreeCAD (Task 01)",
+      "enabled": false,
+      "transport": "stdio",
+      "command": "${FREECAD_MCP_COMMAND}",
+      "args": [],
+      "approval": "writes"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "reports-mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Own MCP server (stdio): creates structured Markdown/DOCX reports. Independently developed for Task 3.",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "reports-mcp-server": "dist/index.js"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "docx": "^9.16.0",
+    "zod": "^4.6.7"
+  }
+}
