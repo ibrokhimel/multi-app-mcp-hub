@@ -2,6 +2,7 @@ import { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } from 'elec
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { Hub, type CoreEvent } from 'mcp-core';
 import type { HubEvent, IslandMode, Result, Snapshot } from '../shared/api.js';
+import { runSmoke } from './smoke.js';
 import { Transcript } from './transcript.js';
 
 /** Project root = parent of the app/ workspace (config/, demo/, packages/ live there). */
@@ -255,6 +256,10 @@ app.whenReady().then(async () => {
   broadcast({ type: 'snapshot', snapshot: snapshot() });
 
   app.on('activate', () => showDashboard());
+
+  if (process.env.MCPHUB_SMOKE === '1') {
+    void runSmoke({ hub, root: ROOT, getDashboard: () => dashboard, getIsland: () => island, setIslandMode });
+  }
 });
 
 app.on('will-quit', () => {
