@@ -1,0 +1,25 @@
+/*
+ * Tailwind v4 for shadcn-style components in components/ui.
+ * Utilities only: no preflight, so the app's own CSS (tokens.css, app.css) is not reset.
+ * shadcn's color names map onto the app's design tokens, so imported components follow
+ * the same palette and both themes.
+ */
+@layer theme, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@theme {
+  --color-background: var(--bg);
+  --color-foreground: var(--text-1);
+  --color-card: var(--card);
+  --color-muted: var(--raised);
+  --color-muted-foreground: var(--text-3);
+  --color-border: var(--hairline-strong);
+  --color-ring: var(--accent);
+  --color-primary: var(--primary-btn);
+  --font-sans: var(--font);
+  --font-mono: var(--mono);
+}
+
+/* the part of preflight these components rely on: borders are solid once given a width */
+.tw, .tw *, .tw ::before, .tw ::after { border: 0 solid; }

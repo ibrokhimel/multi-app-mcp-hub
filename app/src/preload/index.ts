@@ -1,5 +1,5 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { HubApi, HubEvent, IslandMode } from '../shared/api.js';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+import type { HubApi, HubEvent } from '../shared/api.js';
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 
@@ -13,9 +13,18 @@ const api: HubApi = {
 
   send: (prompt) => invoke('hub:send', prompt),
   cancel: () => invoke('hub:cancel'),
-  approve: (id, remember) => invoke('hub:approve', id, remember),
-  deny: (id) => invoke('hub:deny', id),
+  setModel: (model) => invoke('hub:setModel', model),
+  setEffort: (effort) => invoke('hub:setEffort', effort),
+  setYolo: (on) => invoke('hub:setYolo', on),
+  approve: (id, remember, input) => invoke('hub:approve', id, remember, input),
+  deny: (id, reason) => invoke('hub:deny', id, reason),
+  // Electron removed File.path; webUtils resolves the real path of a dropped file
+  importFile: (file) => invoke('hub:importFile', webUtils.getPathForFile(file)),
   newConversation: () => invoke('hub:newConversation'),
+  switchSession: (id) => invoke('sessions:switch', id),
+  renameSession: (id, title) => invoke('sessions:rename', id, title),
+  deleteSession: (id) => invoke('sessions:delete', id),
+  restoreSession: (id) => invoke('sessions:restore', id),
 
   addServer: (cfg) => invoke('hub:addServer', cfg),
   updateServer: (id, cfg) => invoke('hub:updateServer', id, cfg),
@@ -27,18 +36,7 @@ const api: HubApi = {
   getServerConfig: (id) => invoke('hub:getServerConfig', id),
 
   showDashboard: () => invoke('win:showDashboard'),
-  toggleIsland: () => invoke('win:toggleIsland'),
-  setIslandMode: (mode) => invoke('win:setIslandMode', mode),
   openPath: (p) => invoke('shell:openPath', p),
 };
 
 contextBridge.exposeInMainWorld('hub', api);
-
-/** Island-only: main tells the island when it was expanded/collapsed (e.g. by the global shortcut). */
-contextBridge.exposeInMainWorld('islandBridge', {
-  onMode(listener: (mode: IslandMode) => void) {
-    const handler = (_e: IpcRendererEvent, mode: IslandMode) => listener(mode);
-    ipcRenderer.on('island:mode', handler);
-    return () => ipcRenderer.removeListener('island:mode', handler);
-  },
-});

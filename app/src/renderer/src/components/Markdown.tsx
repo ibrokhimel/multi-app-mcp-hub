@@ -14,11 +14,6 @@ export function Markdown({ text }: { text: string }) {
               {children}
             </a>
           ),
-          table: ({ children }) => (
-            <div className="md-table">
-              <table>{children}</table>
-            </div>
-          ),
         }}
       >
         {text}

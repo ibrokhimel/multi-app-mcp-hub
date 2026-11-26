@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
+import { query as sdkQuery, type EffortLevel } from '@anthropic-ai/claude-agent-sdk';
 import { ActionLog, previewResult } from './actionLog.js';
 import { AgentRunner, type AgentRunnerOptions, type QueryFn } from './agent.js';
 import { loadRegistry, parseServerConfig, readRegistryComment, saveRegistry } from './config.js';
@@ -9,6 +9,8 @@ import type { CoreEvent, CoreEventListener } from './events.js';
 import { ServerManager } from './servers.js';
 import type { ActionRecord, ApprovalPolicy, ServerConfig, ServerStatus } from './types.js';
 import { buildVariables, type BuildVariablesOptions, type Variables } from './variables.js';
+
+export const EFFORT_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export interface HubOptions {
   /** project root: servers.json, .env and relative paths resolve against it */
@@ -103,20 +105,66 @@ export class Hub {
     this.agent.cancel();
   }
 
-  approve(actionId: string, remember = false): boolean {
-    return this.agent.approve(actionId, remember);
+  approve(actionId: string, remember = false, input?: Record<string, unknown>): boolean {
+    return this.agent.approve(actionId, remember, input);
   }
 
-  deny(actionId: string): boolean {
-    return this.agent.deny(actionId);
+  deny(actionId: string, reason?: string): boolean {
+    return this.agent.deny(actionId, reason);
   }
 
   newConversation(): void {
     this.agent.reset();
   }
 
+  /** Claude session id of the current conversation, to be stored with it. */
+  get sessionId(): string | undefined {
+    return this.agent?.session;
+  }
+
+  /** Continue a stored conversation. Throws while a run is in progress. */
+  resumeSession(sessionId: string | undefined): void {
+    this.agent.resume(sessionId);
+  }
+
   get busy(): boolean {
     return this.agent?.running ?? false;
+  }
+
+  /** Model used for the next message; undefined = the Claude Code default. */
+  get model(): string | undefined {
+    return this.agent?.model;
+  }
+
+  /** Switch model. Applies from the next message; the conversation continues (session resume). */
+  setModel(model: string | undefined): void {
+    if (model !== undefined && !/^[\w.:-]{1,80}$/.test(model)) throw new Error(`Invalid model name: ${model}`);
+    this.agent.model = model || undefined;
+  }
+
+  /** Reasoning effort for the next message; undefined = the model's default. */
+  get effort(): EffortLevel | undefined {
+    return this.agent?.effort;
+  }
+
+  setEffort(effort: string | undefined): void {
+    if (effort !== undefined && effort !== '' && !EFFORT_LEVELS.includes(effort as EffortLevel)) {
+      throw new Error(`Invalid effort level: ${effort}`);
+    }
+    this.agent.effort = (effort || undefined) as EffortLevel | undefined;
+  }
+
+  get yolo(): boolean {
+    return this.agent?.yolo ?? false;
+  }
+
+  /**
+   * YOLO mode: calls that would wait for the user run at once. Switching it on also allows
+   * everything that is waiting right now. The action log marks these calls `yolo`.
+   */
+  setYolo(on: boolean): void {
+    this.agent.yolo = !!on;
+    if (on) this.agent.approveAllPending();
   }
 
   get state() {

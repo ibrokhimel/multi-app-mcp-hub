@@ -4,33 +4,35 @@
     {
       "id": "filesystem",
       "name": "Filesystem",
+      "description": "Read and write files inside the demo sandbox folder.",
       "enabled": true,
+      "approval": "writes",
       "transport": "stdio",
       "command": "npx",
       "args": [
         "-y",
         "@modelcontextprotocol/server-filesystem@2.4.0",
         "${FS_SANDBOX_DIR}"
-      ],
-      "approval": "writes",
-      "description": "Read and write files inside the demo sandbox folder."
+      ]
     },
     {
       "id": "github",
       "name": "GitHub",
+      "description": "GitHub repositories, issues and pull requests (uses your gh CLI login).",
       "enabled": true,
+      "approval": "writes",
       "transport": "http",
       "url": "https://api.githubcopilot.com/mcp/",
       "headers": {
         "Authorization": "Bearer ${GITHUB_TOKEN}"
-      },
-      "approval": "writes",
-      "description": "GitHub repositories, issues and pull requests (uses your gh CLI login)."
+      }
     },
     {
       "id": "reports",
-      "name": "Reports (own server)",
+      "name": "Reports",
+      "description": "Creates structured Markdown and Word reports (own server).",
       "enabled": true,
+      "approval": "writes",
       "transport": "stdio",
       "command": "node",
       "args": [
@@ -38,14 +40,14 @@
       ],
       "env": {
         "REPORTS_OUTPUT_DIR": "${REPORTS_OUTPUT_DIR}"
-      },
-      "approval": "writes",
-      "description": "Creates structured Markdown and Word reports (own server)."
+      }
     },
     {
       "id": "freecad",
-      "name": "FreeCAD (own server, Task 01)",
+      "name": "FreeCAD",
+      "description": "Parametric CAD modeling in a running FreeCAD (own server from Task 01; needs FreeCAD open with the AI Bridge addon).",
       "enabled": true,
+      "approval": "writes",
       "transport": "stdio",
       "command": "uv",
       "args": [
@@ -53,9 +55,7 @@
         "${FREECAD_MCP_DIR}",
         "run",
         "freecad-ai-mcp"
-      ],
-      "approval": "writes",
-      "description": "Parametric CAD modeling in a running FreeCAD (needs FreeCAD open with the AI Bridge addon)."
+      ]
     }
   ]
 }

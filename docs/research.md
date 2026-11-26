@@ -22,10 +22,38 @@
 - **FreeCAD (own, Task 01)**: Python MCP server plus a FreeCAD addon over a local TCP bridge.
 
 ## Desktop shell
-Electron vs. Tauri: Tauri is lighter, but the MCP TypeScript SDK and the Agent SDK are Node libraries, and Tauri would need a Node sidecar. Electron runs them in the main process and makes the transparent, always-on-top island window straightforward. Security settings used: `contextIsolation`, `sandbox`, a typed preload bridge, a CSP, external links sent to the browser, and no navigation.
+Electron vs. Tauri: Tauri is lighter, but the MCP TypeScript SDK and the Agent SDK are Node libraries, and Tauri would need a Node sidecar. Electron runs them in the main process. Security settings used: `contextIsolation`, `sandbox`, a typed preload bridge, a CSP, external links sent to the browser, and no navigation.
+
+## UI libraries and design method (redesign, 2026-11-25)
+Libraries reviewed: shadcn/ui, Base UI, Radix, Sonner, Vaul, cmdk, NumberFlow, Emil Kowalski's `pick-ui-library` list, Beautiful UI, RareUI, Magic UI, Aceternity UI, 21st.dev.
+
+| Library | Verdict | Why |
+|---|---|---|
+| Base UI | **Used** | Unstyled, accessible primitives (dialog, alert dialog, menu, toggle group, radio, switch, tooltip). Styled with our own tokens. |
+| Sonner | **Used** | Toasts with stacking, actions and accessible announcements. Replaced a hand-built toast list. |
+| cmdk | **Used** | `Ctrl+K` menu: pages, example prompts, model switch, reconnect, jump to any tool. |
+| NumberFlow | **Used** | Elapsed time, cost and counters change without re-rendering raw text. |
+| react-virtuoso, clsx, lucide-react | **Used** | Long activity log, conditional classes, one icon set at one size and stroke. |
+| shadcn/ui | Not used, patterns borrowed | Requires Tailwind; the app keeps plain CSS with tokens. Its component structure (dialog, command, menu) was a reference. |
+| Radix | Not used | Base UI is the newer library from the same team and covers the same primitives. |
+| Vaul | Not used | Drawers suit mobile; this is a desktop app. |
+| Magic UI, Aceternity UI, RareUI, Beautiful UI, 21st.dev | Rejected | Mostly glow, beam, shimmer and gradient effects. These are what the unslop audit removes, and they would compete with the content. |
+
+Design method:
+- The layout was drawn first in **Vellum** (a canvas design tool with an MCP server). Six boards covered Assistant with an approval, Activity, Tools, Add application, the light theme and the empty state, plus the model menu.
+- The visual direction came from the **unslop** skill (heydamir/unslop, CC BY 4.0).
+- The audit of the old UI found these problems:
+  - an indigo/violet accent on blue-tinted surfaces
+  - uppercase tracked labels
+  - 700-weight headings
+  - looping pulse and blink animations
+  - three equal-weight columns competing for attention
+- The new direction is graphite with one amber accent, Geist with Geist Mono, and a mono app tag as the signature detail.
 
 ## Sources
 - Model Context Protocol specification and TypeScript SDK docs (modelcontextprotocol.io)
 - Claude Agent SDK TypeScript reference (Options, CanUseTool, McpServerConfig): read from the package's `sdk.d.ts`
 - github/github-mcp-server README (remote server)
 - modelcontextprotocol/servers: filesystem server README (roots behavior)
+- base-ui.com docs (bundled in `@base-ui/react/docs`), sonner.emilkowal.ski, cmdk.paco.me, number-flow.barvian.me
+- github.com/emilkowalski/skills (`pick-ui-library`), github.com/heydamir/unslop (`SKILL.md`, `references/tokens.md`)

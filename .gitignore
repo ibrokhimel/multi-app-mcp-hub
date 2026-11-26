@@ -16,4 +16,6 @@ coverage/
 # runtime data written by the app
 data/
 demo/sandbox/output/
+# files dropped into the app window are copied here
+demo/sandbox/inbox/
 .vitest/

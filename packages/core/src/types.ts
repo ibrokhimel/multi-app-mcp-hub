@@ -91,7 +91,13 @@ export interface ActionRecord {
   args: unknown;
   status: ActionStatus;
   /** how the call was permitted */
-  approval?: 'auto' | 'user' | 'denied';
+  approval?: 'auto' | 'user' | 'denied' | 'yolo';
+  /** the user changed the arguments before allowing the call (`args` holds the edited input) */
+  edited?: boolean;
+  /** arguments as Claude first proposed them, when the user edited them */
+  originalArgs?: unknown;
+  /** the reason the user gave when denying */
+  denyReason?: string;
   startedAt: number;
   finishedAt?: number;
   /** truncated text preview of the result */

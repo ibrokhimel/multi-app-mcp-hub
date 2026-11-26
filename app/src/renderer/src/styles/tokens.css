@@ -1,0 +1,74 @@
+/*
+ * Design tokens. Source of truth: Vellum file mcpintegration.pen (variables), direction from the
+ * unslop pass (graphite neutrals, one signal-amber accent, Geist + Geist Mono).
+ * Dark is the default; light follows the OS setting.
+ */
+:root {
+  color-scheme: dark;
+  --bg-deep: #0f0f10;
+  --bg: #141415;
+  --card: #19191b;
+  --raised: #232325;
+  --hairline: rgb(237 237 237 / 0.08);
+  --hairline-strong: rgb(237 237 237 / 0.14);
+  --text-1: #ededed;
+  --text-2: #a1a1a6;
+  --text-3: #85858b;
+  --accent: #f0a23b;
+  --accent-ink: #f5b45c;
+  --accent-soft: rgb(240 162 59 / 0.12);
+  --on-accent: #1a1206;
+  --primary-btn: #ededed;
+  --on-primary: #141415;
+  --positive: #4cc38a;
+  --negative: #e5484d;
+  --negative-soft: rgb(229 72 77 / 0.12);
+  --highlight: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  --scrim: rgb(0 0 0 / 0.62);
+
+  --font: 'Geist Variable', 'Segoe UI Variable', system-ui, sans-serif;
+  --mono: 'Geist Mono Variable', 'Cascadia Mono', Consolas, monospace;
+
+  --r-tag: 4px;
+  --r-control: 8px;
+  --r-card: 12px;
+  --r-panel: 16px;
+
+  /* motion: ease-out to enter, a shorter ease-in to leave (exits are faster than entries) */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --fast: 120ms;
+  --menu: 180ms;
+  --enter: 240ms;
+  --exit: 160ms;
+
+  --sidebar-w: 256px;
+  --side-panel-w: 320px;
+  --content-w: 720px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg-deep: #f4f4f5;
+    --bg: #fafafa;
+    --card: #ffffff;
+    --raised: #efeff0;
+    --hairline: rgb(23 23 23 / 0.08);
+    --hairline-strong: rgb(23 23 23 / 0.14);
+    --text-1: #171717;
+    --text-2: #525252;
+    --text-3: #737373;
+    --accent-ink: #9a5a00;
+    --accent-soft: rgb(240 162 59 / 0.16);
+    --primary-btn: #171717;
+    --on-primary: #fafafa;
+    --positive: #16a34a;
+    --negative: #dc2626;
+    --negative-soft: rgb(220 38 38 / 0.08);
+    --highlight: inset 0 1px 0 rgb(255 255 255 / 0.6);
+    --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.08);
+    --scrim: rgb(0 0 0 / 0.32);
+  }
+}

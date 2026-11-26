@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   CanUseTool,
+  EffortLevel,
   McpServerConfig,
   Options,
   PermissionResult,
@@ -35,9 +36,21 @@ export interface AgentRunnerOptions {
   extraInstructions?: string;
 }
 
-interface PendingApproval {
-  resolve: (approved: boolean, remember: boolean) => void;
+interface Decision {
+  approved: boolean;
+  remember?: boolean;
+  /** edited tool input (approve only) */
+  input?: Record<string, unknown>;
+  /** reason told to Claude (deny only) */
+  reason?: string;
 }
+
+interface PendingApproval {
+  resolve: (d: Decision) => void;
+}
+
+/** Limit on a denial reason, so the user can't paste a novel into the tool result. */
+const MAX_REASON = 500;
 
 export class RunInProgressError extends Error {
   constructor() {
@@ -66,8 +79,19 @@ export class AgentRunner {
   /** "server/tool" pairs the user allowed for the rest of this conversation */
   private sessionAllowed = new Set<string>();
   private state: AssistantState = 'idle';
+  /** Model for the next run; undefined = the Claude Code default. Can change between runs. */
+  model: string | undefined;
+  /** Reasoning effort for the next run; undefined = the model's default. */
+  effort: EffortLevel | undefined;
+  /**
+   * YOLO mode: every call that would wait for the user runs at once and is logged as `yolo`.
+   * Disabled applications and unknown tools are still refused, and the log still records everything.
+   */
+  yolo = false;
 
-  constructor(private readonly opts: AgentRunnerOptions) {}
+  constructor(private readonly opts: AgentRunnerOptions) {
+    this.model = opts.model;
+  }
 
   get running(): boolean {
     return this.abort !== undefined;
@@ -75,6 +99,21 @@ export class AgentRunner {
 
   get currentState(): AssistantState {
     return this.state;
+  }
+
+  /** Id of the Claude session behind the current conversation (undefined before the first message). */
+  get session(): string | undefined {
+    return this.sessionId;
+  }
+
+  /**
+   * Continues an earlier conversation (or starts a fresh one with `undefined`).
+   * "Allow for this conversation" approvals belong to a conversation, so they are cleared.
+   */
+  resume(sessionId: string | undefined): void {
+    if (this.running) throw new RunInProgressError();
+    this.sessionId = sessionId;
+    this.sessionAllowed.clear();
   }
 
   /** Starts a fresh conversation (forgets context and session approvals). */
@@ -97,6 +136,8 @@ export class AgentRunner {
     let costUsd: number | undefined;
     let error: string | undefined;
     let streamed = '';
+    let reasoning = '';
+    let reasoningBlock = 0;
 
     this.opts.emit({ type: 'message', role: 'user', text, partial: false });
     this.setState('thinking');
@@ -121,7 +162,10 @@ export class AgentRunner {
           maxTurns: this.opts.maxTurns ?? 30,
           resume: this.sessionId,
           systemPrompt: this.systemPrompt(errors),
-          ...(this.opts.model ? { model: this.opts.model } : {}),
+          ...(this.model ? { model: this.model } : {}),
+          ...(this.effort ? { effort: this.effort } : {}),
+          // ask for the reasoning summary; a model that does not think for a request just sends none
+          thinking: { type: 'adaptive', display: 'summarized' },
           ...this.opts.sdkOptions,
         },
       });
@@ -136,6 +180,15 @@ export class AgentRunner {
             const ev = msg.event;
             if (msg.parent_tool_use_id) break;
             if (ev.type === 'message_start') streamed = '';
+            if (ev.type === 'content_block_start' && ev.content_block.type === 'thinking') {
+              reasoning = '';
+              reasoningBlock++;
+            }
+            if (ev.type === 'content_block_delta' && ev.delta.type === 'thinking_delta') {
+              reasoning += ev.delta.thinking;
+              this.opts.emit({ type: 'thinking', text: reasoning, block: reasoningBlock, partial: true });
+              if (this.state !== 'awaiting_approval') this.setState('thinking');
+            }
             if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
               streamed += ev.delta.text;
               this.opts.emit({ type: 'message', role: 'assistant', text: streamed, partial: true });
@@ -145,8 +198,18 @@ export class AgentRunner {
           }
           case 'assistant':
             if (msg.parent_tool_use_id) break;
+            // reasoning that was not streamed (no deltas) arrives whole in the final message
+            if (!reasoning) {
+              for (const b of msg.message.content as { type?: string; thinking?: string }[]) {
+                if (b.type === 'thinking' && b.thinking) {
+                  reasoningBlock++;
+                  this.opts.emit({ type: 'thinking', text: b.thinking, block: reasoningBlock, partial: false });
+                }
+              }
+            }
             this.onAssistant(msg.message.content as unknown[]);
             streamed = '';
+            reasoning = '';
             break;
           case 'user':
             this.onToolResults(msg.message.content as unknown);
@@ -169,7 +232,7 @@ export class AgentRunner {
     } finally {
       const cancelled = abort.signal.aborted;
       this.finishOpenActions(runId, cancelled ? 'cancelled' : 'failed', cancelled ? 'Cancelled by user' : error ?? 'Run ended');
-      for (const p of this.pending.values()) p.resolve(false, false);
+      for (const p of this.pending.values()) p.resolve({ approved: false });
       this.pending.clear();
       this.abort = undefined;
       this.runId = undefined;
@@ -191,21 +254,37 @@ export class AgentRunner {
   cancel(): void {
     if (!this.abort) return;
     this.abort.abort();
-    for (const p of this.pending.values()) p.resolve(false, false);
+    for (const p of this.pending.values()) p.resolve({ approved: false });
     this.pending.clear();
   }
 
-  approve(actionId: string, remember = false): boolean {
+  /** Allows every call that is waiting for the user (used when YOLO mode is switched on mid-run). */
+  approveAllPending(): number {
+    const waiting = [...this.pending.values()];
+    for (const p of waiting) p.resolve({ approved: true });
+    return waiting.length;
+  }
+
+  /**
+   * Allows a waiting call. `input` replaces the arguments Claude proposed (the user edited them);
+   * it must be a plain JSON object.
+   */
+  approve(actionId: string, remember = false, input?: Record<string, unknown>): boolean {
     const p = this.pending.get(actionId);
     if (!p) return false;
-    p.resolve(true, remember);
+    if (input !== undefined && (input === null || typeof input !== 'object' || Array.isArray(input))) {
+      throw new Error('Edited arguments must be a JSON object.');
+    }
+    p.resolve({ approved: true, remember, input });
     return true;
   }
 
-  deny(actionId: string): boolean {
+  /** Denies a waiting call. A non-empty `reason` is passed to Claude so it can change course. */
+  deny(actionId: string, reason?: string): boolean {
     const p = this.pending.get(actionId);
     if (!p) return false;
-    p.resolve(false, false);
+    const r = reason?.trim().slice(0, MAX_REASON);
+    p.resolve({ approved: false, reason: r || undefined });
     return true;
   }
 
@@ -230,40 +309,54 @@ export class AgentRunner {
       return { behavior: 'allow', updatedInput: input };
     }
 
+    if (this.yolo) {
+      this.opts.actions.update(id, { status: 'running', approval: 'yolo' });
+      return { behavior: 'allow', updatedInput: input };
+    }
+
     this.opts.actions.update(id, { status: 'pending_approval' });
     this.opts.emit({ type: 'approval_required', id, server: parsed.server, tool: parsed.tool, args: input, reason });
     this.setState('awaiting_approval');
 
-    const approved = await new Promise<boolean>((resolve) => {
-      const onAbort = () => resolve(false);
+    const d = await new Promise<Decision>((resolve) => {
+      const onAbort = () => resolve({ approved: false });
       options.signal.addEventListener('abort', onAbort, { once: true });
       this.pending.set(id, {
-        resolve: (ok, remember) => {
+        resolve: (dec) => {
           options.signal.removeEventListener('abort', onAbort);
           this.pending.delete(id);
-          if (ok && remember) this.sessionAllowed.add(key);
-          resolve(ok);
+          if (dec.approved && dec.remember) this.sessionAllowed.add(key);
+          resolve(dec);
         },
       });
     });
 
-    this.opts.emit({ type: 'approval_resolved', id, approved });
-    if (approved) {
-      this.opts.actions.update(id, { status: 'running', approval: 'user' });
+    this.opts.emit({ type: 'approval_resolved', id, approved: d.approved });
+    if (d.approved) {
+      const edited = d.input !== undefined && JSON.stringify(d.input) !== JSON.stringify(input);
+      this.opts.actions.update(id, {
+        status: 'running',
+        approval: 'user',
+        ...(edited ? { edited: true, originalArgs: input, args: d.input } : {}),
+      });
       this.setState('acting');
-      return { behavior: 'allow', updatedInput: input };
+      return { behavior: 'allow', updatedInput: edited ? d.input! : input };
     }
+    const error = d.reason ? `Denied by user: ${d.reason}` : 'Denied by user';
     this.opts.actions.update(id, {
       status: this.abort?.signal.aborted ? 'cancelled' : 'denied',
       approval: 'denied',
       finishedAt: Date.now(),
-      error: 'Denied by user',
+      error,
+      ...(d.reason ? { denyReason: d.reason } : {}),
     });
-    this.opts.emit({ type: 'tool_call_finished', id, ok: false, error: 'Denied by user', finishedAt: Date.now() });
+    this.opts.emit({ type: 'tool_call_finished', id, ok: false, error, finishedAt: Date.now() });
     if (!this.abort?.signal.aborted) this.setState('thinking');
     return {
       behavior: 'deny',
-      message: 'The user denied this action. Do not retry it; continue without it or ask the user what to do.',
+      message: d.reason
+        ? `The user denied this action and said: "${d.reason}". Do not retry it as it was; follow what the user said.`
+        : 'The user denied this action. Do not retry it; continue without it or ask the user what to do.',
     };
   };
 

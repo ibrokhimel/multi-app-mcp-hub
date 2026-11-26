@@ -1,17 +1,22 @@
+import { Dialog } from '@base-ui/react/dialog';
+import { Radio } from '@base-ui/react/radio';
+import { RadioGroup } from '@base-ui/react/radio-group';
+import { Toggle } from '@base-ui/react/toggle';
+import { ToggleGroup } from '@base-ui/react/toggle-group';
+import { X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ApprovalPolicy, ServerConfigInput } from '../../../shared/api';
 import { joinLines, parseLines } from '../lib/format';
 import { useHub } from '../store/useHub';
-import { Modal } from './Modal';
-import { POLICY_LABEL } from './policy';
+import { parseServerJson } from '../lib/serverJson';
+
+type Mode = 'stdio' | 'http' | 'json';
 
 interface Form {
   id: string;
   name: string;
   description: string;
-  transport: 'stdio' | 'http';
   command: string;
-  args: string;
   env: string;
   url: string;
   headers: string;
@@ -19,61 +24,86 @@ interface Form {
   enabled: boolean;
 }
 
-const BLANK: Form = {
-  id: '', name: '', description: '', transport: 'stdio', command: '', args: '', env: '', url: '', headers: '', approval: 'writes', enabled: true,
-};
+const BLANK: Form = { id: '', name: '', description: '', command: '', env: '', url: '', headers: '', approval: 'writes', enabled: true };
+
+export const POLICIES: { value: ApprovalPolicy; name: string; short: string; description: string }[] = [
+  { value: 'writes', name: 'Ask for writes', short: 'Ask for writes', description: 'Reads run on their own. Writes, deletes and sends wait for you' },
+  { value: 'always', name: 'Always ask', short: 'Always ask', description: 'Every tool call waits for you' },
+  { value: 'never', name: 'Never ask', short: 'Never ask', description: 'Only for servers you fully trust' },
+];
 
 const JSON_PLACEHOLDER = `{
-  "id": "my-server",
-  "name": "My server",
+  "id": "sqlite",
+  "name": "SQLite",
   "transport": "stdio",
-  "command": "npx",
-  "args": ["-y", "some-mcp-server"]
+  "command": "uvx",
+  "args": ["mcp-server-sqlite", "--db-path", "\${FS_SANDBOX_DIR}/notes.db"]
 }`;
 
-function toForm(c: ServerConfigInput): Form {
-  const f: Form = { ...BLANK, id: c.id, name: c.name, description: c.description ?? '', approval: c.approval ?? 'writes', enabled: c.enabled ?? true, transport: c.transport };
-  if (c.transport === 'stdio') {
-    f.command = c.command;
-    f.args = (c.args ?? []).join('\n');
-    f.env = joinLines(c.env, '=');
-  } else {
-    f.url = c.url;
-    f.headers = joinLines(c.headers, ':');
-  }
-  return f;
+/** Splits a command line into words; double or single quotes keep spaces together. */
+export function splitCommand(line: string): string[] {
+  const out: string[] = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  for (const m of line.matchAll(re)) out.push(m[1] ?? m[2] ?? m[3]);
+  return out;
 }
 
-function toConfig(f: Form): ServerConfigInput {
+const quote = (w: string) => (/\s/.test(w) ? `"${w}"` : w);
+
+function toForm(c: ServerConfigInput): [Form, Mode] {
+  const f: Form = { ...BLANK, id: c.id, name: c.name, description: c.description ?? '', approval: c.approval ?? 'writes', enabled: c.enabled ?? true };
+  if (c.transport === 'stdio') {
+    f.command = [c.command, ...(c.args ?? [])].map(quote).join(' ');
+    f.env = joinLines(c.env, '=');
+    return [f, 'stdio'];
+  }
+  f.url = c.url;
+  f.headers = joinLines(c.headers, ':');
+  return [f, 'http'];
+}
+
+function toConfig(f: Form, mode: 'stdio' | 'http'): ServerConfigInput {
   const base = { id: f.id.trim(), name: f.name.trim(), ...(f.description.trim() ? { description: f.description.trim() } : {}), enabled: f.enabled, approval: f.approval };
-  if (f.transport === 'stdio') {
+  if (mode === 'stdio') {
+    const [command, ...args] = splitCommand(f.command.trim());
+    if (!command) throw new Error('Enter the command that starts the server.');
     const env = parseLines(f.env, '=');
-    return { ...base, transport: 'stdio', command: f.command.trim(), args: f.args.split('\n').map((a) => a.trim()).filter(Boolean), ...(env ? { env } : {}) };
+    return { ...base, transport: 'stdio', command, args, ...(env ? { env } : {}) };
   }
   const headers = parseLines(f.headers, ':');
   return { ...base, transport: 'http', url: f.url.trim(), ...(headers ? { headers } : {}) };
 }
 
-export function ServerDialog({ editId, onClose }: { editId?: string; onClose: () => void }) {
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+
+export function ServerDialog({ open, editId, initialJson, onClose }: { open: boolean; editId?: string; initialJson?: string; onClose: () => void }) {
   const { run, notify } = useHub();
-  const [tab, setTab] = useState<'form' | 'json'>('form');
+  const [mode, setMode] = useState<Mode>('stdio');
   const [form, setForm] = useState<Form>(BLANK);
+  const [idTouched, setIdTouched] = useState(false);
   const [json, setJson] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(!!editId);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
   useEffect(() => {
-    if (!editId) return;
+    if (!open) return;
+    setError(undefined);
+    setJson(initialJson ?? '');
+    setIdTouched(!!editId);
+    if (!editId) {
+      setForm(BLANK);
+      setMode(initialJson ? 'json' : 'stdio');
+      return;
+    }
     void run(window.hub.getServerConfig(editId)).then((c) => {
-      if (c) {
-        setForm(toForm(c));
-        setLoading(false);
-      } else closeRef.current();
+      if (!c) return closeRef.current();
+      const [f, m] = toForm(c);
+      setForm(f);
+      setMode(m);
     });
-  }, [editId, run]);
+  }, [open, editId, initialJson, run]);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -82,7 +112,8 @@ export function ServerDialog({ editId, onClose }: { editId?: string; onClose: ()
     setError(undefined);
     let config: ServerConfigInput;
     try {
-      config = tab === 'json' ? (JSON.parse(json) as ServerConfigInput) : toConfig(form);
+      // the JSON tab also takes the `mcpServers` shape other clients use
+      config = mode === 'json' ? (parseServerJson(json)?.config ?? (JSON.parse(json) as ServerConfigInput)) : toConfig(form, mode);
     } catch (err) {
       setError(err instanceof SyntaxError ? `Invalid JSON: ${err.message}` : (err as Error).message);
       return;
@@ -90,109 +121,113 @@ export function ServerDialog({ editId, onClose }: { editId?: string; onClose: ()
     setBusy(true);
     const r = await (editId ? window.hub.updateServer(editId, config) : window.hub.addServer(config));
     setBusy(false);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    notify(editId ? `Updated ${r.data.name}` : `Added ${r.data.name}`);
+    if (!r.ok) return setError(r.error);
+    const s = r.data;
+    if (s.status === 'error') notify(`${s.name} was saved but did not connect: ${s.error ?? 'unknown error'}`, 'error');
+    else notify(s.status === 'connected' ? `${s.name} connected · ${s.tools.length} tools` : `Saved ${s.name}`);
     onClose();
   };
 
   return (
-    <Modal title={editId ? 'Edit application' : 'Add application'} onClose={onClose} wide>
-      <div className="tabs" role="tablist">
-        {(['form', 'json'] as const).map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} className={`tab${tab === t ? ' tab-active' : ''}`} onClick={() => setTab(t)}>
-            {t === 'form' ? 'Form' : 'Paste JSON'}
-          </button>
-        ))}
-      </div>
-      <form onSubmit={(e) => void submit(e)} className="form" aria-busy={loading}>
-        {tab === 'json' ? (
-          <label className="field">
-            <span>Server JSON</span>
-            <textarea className="mono" rows={12} value={json} onChange={(e) => setJson(e.target.value)} spellCheck={false} placeholder={JSON_PLACEHOLDER} />
-          </label>
-        ) : (
-          <>
-            <div className="grid2">
-              <label className="field">
-                <span>ID</span>
-                <input value={form.id} onChange={(e) => set('id', e.target.value)} disabled={!!editId} placeholder="github" required autoComplete="off" />
-                <small>Lowercase letters, digits, - or _.</small>
-              </label>
-              <label className="field">
-                <span>Name</span>
-                <input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="GitHub" required />
-              </label>
+    <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="scrim" />
+        <Dialog.Popup className="dialog">
+          <form onSubmit={(e) => void submit(e)} style={{ display: 'contents' }}>
+            <div className="dialog-head">
+              <Dialog.Title className="dialog-title">
+                {editId ? 'Edit application' : 'Add application'}
+                <Dialog.Close className="btn icon-btn" aria-label="Close">
+                  <X />
+                </Dialog.Close>
+              </Dialog.Title>
+              <Dialog.Description className="dialog-desc">
+                Connect any MCP server. It is saved to config/servers.json and its tools appear right away
+              </Dialog.Description>
             </div>
-            <label className="field">
-              <span>Description (optional)</span>
-              <input value={form.description} onChange={(e) => set('description', e.target.value)} />
-            </label>
-            <fieldset className="field radios">
-              <legend>Transport</legend>
-              {(['stdio', 'http'] as const).map((t) => (
-                <label key={t} className="radio">
-                  <input type="radio" name="transport" checked={form.transport === t} onChange={() => set('transport', t)} />
-                  {t === 'stdio' ? 'stdio (local command)' : 'HTTP (remote URL)'}
-                </label>
-              ))}
-            </fieldset>
-            {form.transport === 'stdio' ? (
-              <>
+            <div className="dialog-body">
+              <ToggleGroup className="seg seg-lg" value={[mode]} onValueChange={(v) => v[0] && setMode(v[0] as Mode)} aria-label="How the server runs">
+                <Toggle className="seg-item" value="stdio">Local command</Toggle>
+                <Toggle className="seg-item" value="http">Remote URL</Toggle>
+                {!editId && <Toggle className="seg-item" value="json">Paste JSON</Toggle>}
+              </ToggleGroup>
+
+              {mode === 'json' ? (
                 <label className="field">
-                  <span>Command</span>
-                  <input className="mono" value={form.command} onChange={(e) => set('command', e.target.value)} placeholder="npx" required />
+                  <span className="field-label">Server JSON</span>
+                  <textarea className="textarea mono" rows={9} value={json} onChange={(e) => setJson(e.target.value)} spellCheck={false} placeholder={JSON_PLACEHOLDER} />
                 </label>
-                <label className="field">
-                  <span>Arguments (one per line)</span>
-                  <textarea className="mono" rows={3} value={form.args} onChange={(e) => set('args', e.target.value)} spellCheck={false} />
-                </label>
-                <label className="field">
-                  <span>Environment (KEY=VALUE per line)</span>
-                  <textarea className="mono" rows={2} value={form.env} onChange={(e) => set('env', e.target.value)} spellCheck={false} placeholder="GITHUB_TOKEN=${GITHUB_TOKEN}" />
-                </label>
-              </>
-            ) : (
-              <>
-                <label className="field">
-                  <span>URL</span>
-                  <input className="mono" value={form.url} onChange={(e) => set('url', e.target.value)} placeholder="https://example.com/mcp" required />
-                </label>
-                <label className="field">
-                  <span>Headers (KEY: VALUE per line)</span>
-                  <textarea className="mono" rows={2} value={form.headers} onChange={(e) => set('headers', e.target.value)} spellCheck={false} placeholder="Authorization: Bearer ${API_TOKEN}" />
-                </label>
-              </>
-            )}
-            <div className="grid2">
-              <label className="field">
-                <span>Approval policy</span>
-                <select value={form.approval} onChange={(e) => set('approval', e.target.value as ApprovalPolicy)}>
-                  {(Object.keys(POLICY_LABEL) as ApprovalPolicy[]).map((p) => (
-                    <option key={p} value={p}>{POLICY_LABEL[p]}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="radio check">
-                <input type="checkbox" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} />
-                Enabled (connect now)
-              </label>
+              ) : (
+                <>
+                  <div className="row2">
+                    <label className="field grow">
+                      <span className="field-label">Name</span>
+                      <input
+                        className="input"
+                        value={form.name}
+                        onChange={(e) => setForm((f) => ({ ...f, name: e.target.value, id: idTouched ? f.id : slug(e.target.value) }))}
+                        placeholder="SQLite"
+                        required
+                        autoFocus
+                      />
+                    </label>
+                    <label className="field" style={{ width: 160 }}>
+                      <span className="field-label">ID</span>
+                      <input className="input mono" value={form.id} onChange={(e) => { setIdTouched(true); set('id', e.target.value); }} disabled={!!editId} placeholder="sqlite" required autoComplete="off" />
+                    </label>
+                  </div>
+                  {mode === 'stdio' ? (
+                    <>
+                      <label className="field">
+                        <span className="field-label">Command</span>
+                        <input className="input mono" value={form.command} onChange={(e) => set('command', e.target.value)} placeholder="uvx mcp-server-sqlite --db-path ${FS_SANDBOX_DIR}/notes.db" required spellCheck={false} />
+                        <span className="field-help">{'${NAME}'} values come from .env, so secrets stay out of servers.json</span>
+                      </label>
+                      <label className="field">
+                        <span className="field-label">Environment <span className="t3">optional, KEY=VALUE per line</span></span>
+                        <textarea className="textarea mono" rows={2} value={form.env} onChange={(e) => set('env', e.target.value)} spellCheck={false} placeholder="API_TOKEN=${API_TOKEN}" />
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <label className="field">
+                        <span className="field-label">URL</span>
+                        <input className="input mono" value={form.url} onChange={(e) => set('url', e.target.value)} placeholder="https://example.com/mcp" required spellCheck={false} />
+                      </label>
+                      <label className="field">
+                        <span className="field-label">Headers <span className="t3">optional, KEY: VALUE per line</span></span>
+                        <textarea className="textarea mono" rows={2} value={form.headers} onChange={(e) => set('headers', e.target.value)} spellCheck={false} placeholder="Authorization: Bearer ${API_TOKEN}" />
+                        <span className="field-help">{'${NAME}'} values come from .env, so secrets stay out of servers.json</span>
+                      </label>
+                    </>
+                  )}
+                  <div className="field">
+                    <span className="field-label" id="approval-label">Approvals</span>
+                    <RadioGroup aria-labelledby="approval-label" value={form.approval} onValueChange={(v) => set('approval', v as ApprovalPolicy)}>
+                      {POLICIES.map((p) => (
+                        <label key={p.value} className="choice">
+                          <Radio.Root className="radio" value={p.value} />
+                          <span className="grow">
+                            <span className="choice-name" style={{ display: 'block' }}>{p.name}</span>
+                            <span className="choice-desc">{p.description}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </RadioGroup>
+                  </div>
+                </>
+              )}
+              {error && <p className="form-error" role="alert">{error}</p>}
             </div>
-          </>
-        )}
-        <p className="hint">
-          Secrets: use <span className="mono">{'${VAR}'}</span> placeholders in args, env, URL or headers. They are read from your <span className="mono">.env</span> file when connecting, so tokens never get saved in the config.
-        </p>
-        {error && <p className="form-error" role="alert">{error}</p>}
-        <div className="row gap end">
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={busy || loading}>
-            {busy ? 'Connecting…' : editId ? 'Save changes' : 'Add application'}
-          </button>
-        </div>
-      </form>
-    </Modal>
+            <div className="dialog-foot">
+              <Dialog.Close className="btn btn-secondary" type="button">Cancel</Dialog.Close>
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                {busy ? <><span className="spinner" /> Connecting</> : editId ? 'Save and reconnect' : 'Add and connect'}
+              </button>
+            </div>
+          </form>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

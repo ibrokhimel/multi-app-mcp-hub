@@ -1,5 +1,5 @@
 /**
- * Event contract between the MCP host core and any UI (dashboard, dynamic island, Task 02 voice shell).
+ * Event contract between the MCP host core and any UI (the desktop app, or the Task 02 voice shell).
  * UIs must be driven only by these events so the core stays UI-agnostic.
  */
 import type { ActionRecord, ServerStatus } from './types.js';
@@ -60,6 +60,16 @@ export interface MessageEvent {
   partial: boolean;
 }
 
+/** The model's own summary of its reasoning, streamed while it thinks (only when the model shares one). */
+export interface ThinkingEvent {
+  type: 'thinking';
+  /** reasoning text of the current block so far */
+  text: string;
+  /** counts up for every reasoning block of a run, so a UI can tell a new block from more text */
+  block: number;
+  partial: boolean;
+}
+
 export interface ServersChangedEvent {
   type: 'servers_changed';
   servers: ServerStatus[];
@@ -87,6 +97,7 @@ export type CoreEvent =
   | ApprovalRequiredEvent
   | ApprovalResolvedEvent
   | MessageEvent
+  | ThinkingEvent
   | ServersChangedEvent
   | ActionUpdatedEvent
   | RunFinishedEvent;

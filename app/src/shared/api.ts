@@ -23,10 +23,24 @@ export interface ChatMessage {
   /** still streaming */
   partial?: boolean;
   createdAt: number;
+  /** the model's reasoning summary for this turn, when it shared one */
+  thinking?: string;
+  /** how long the reasoning took (grows while it streams) */
+  thinkingMs?: number;
   /** tool-call (action) ids that happened while producing this message */
   actionIds?: string[];
   /** for role=system: notice level */
   level?: 'info' | 'error';
+}
+
+/** One stored conversation, as shown in the sidebar list. */
+export interface SessionMeta {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  /** user and assistant messages */
+  messageCount: number;
 }
 
 export interface PendingApproval {
@@ -59,14 +73,27 @@ export interface Snapshot {
   lastRun?: LastRun;
   /** absolute sandbox and reports folders (for display and "open folder") */
   paths: { root: string; sandbox: string; reports: string; registry: string };
+  /** model for the next message; undefined = the Claude Code default */
+  model?: string;
+  /** reasoning effort for the next message; undefined = the model's default */
+  effort?: string;
+  /** YOLO mode is on: nothing waits for approval */
+  yolo?: boolean;
+  /** stored conversations, newest first */
+  sessions: SessionMeta[];
+  /** the open conversation; undefined = a new one that has no message yet */
+  activeSessionId?: string;
   /** config error at startup (e.g. invalid servers.json), shown as a banner */
   startupError?: string;
 }
 
-/** Events pushed from main. `transcript` replaces the message list (cheap: small, keeps both windows in sync). */
-export type HubEvent = CoreEvent | { type: 'transcript'; messages: ChatMessage[] } | { type: 'snapshot'; snapshot: Snapshot };
+/** Events pushed from main. `transcript` replaces the message list (cheap, and survives a renderer reload). */
+export type HubEvent =
+  | CoreEvent
+  | { type: 'transcript'; messages: ChatMessage[] }
+  | { type: 'snapshot'; snapshot: Snapshot }
+  | { type: 'sessions'; sessions: SessionMeta[]; activeSessionId?: string };
 
-export type IslandMode = 'collapsed' | 'expanded';
 
 export interface HubApi {
   getSnapshot(): Promise<Snapshot>;
@@ -75,9 +102,26 @@ export interface HubApi {
   // assistant
   send(prompt: string): Promise<Result<void>>;
   cancel(): Promise<Result<void>>;
-  approve(actionId: string, remember?: boolean): Promise<Result<boolean>>;
-  deny(actionId: string): Promise<Result<boolean>>;
+  /** null = the Claude Code default. Applies from the next message and is saved. */
+  setModel(model: string | null): Promise<Result<void>>;
+  /** null = the model's default. Applies from the next message and is saved. */
+  setEffort(effort: string | null): Promise<Result<void>>;
+  /** YOLO mode: calls that would wait for approval run at once. Switching on also allows what is waiting. Saved. */
+  setYolo(on: boolean): Promise<Result<void>>;
+  /** `input` = arguments edited by the user; replaces what Claude proposed */
+  approve(actionId: string, remember?: boolean, input?: Record<string, unknown>): Promise<Result<boolean>>;
+  /** `reason` is told to Claude so it can change course */
+  deny(actionId: string, reason?: string): Promise<Result<boolean>>;
+  /** copies a dropped file into sandbox/inbox; resolves to its new absolute path */
+  importFile(file: File): Promise<Result<string>>;
+  /** starts an empty conversation; the current one stays in the list */
   newConversation(): Promise<Result<void>>;
+  /** opens a stored conversation (refused while a run is going) */
+  switchSession(id: string): Promise<Result<void>>;
+  renameSession(id: string, title: string): Promise<Result<void>>;
+  deleteSession(id: string): Promise<Result<void>>;
+  /** brings back a conversation deleted a moment ago (Undo) */
+  restoreSession(id: string): Promise<Result<void>>;
 
   // servers
   addServer(config: ServerConfigInput): Promise<Result<ServerStatus>>;
@@ -92,8 +136,6 @@ export interface HubApi {
 
   // windows / shell
   showDashboard(): Promise<void>;
-  toggleIsland(): Promise<void>;
-  setIslandMode(mode: IslandMode): Promise<void>;
   /** opens a file/folder in the OS; only paths inside the project sandbox are allowed */
   openPath(path: string): Promise<Result<void>>;
 }

@@ -1,11 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useReducer } from 'react';
+import { toast } from 'sonner';
 import type { HubEvent, Result, Snapshot } from '../../../shared/api';
-
-export interface Toast {
-  id: number;
-  kind: 'error' | 'info';
-  text: string;
-}
 
 const EMPTY: Snapshot = {
   servers: [],
@@ -15,6 +10,7 @@ const EMPTY: Snapshot = {
   busy: false,
   pendingApprovals: [],
   paths: { root: '', sandbox: '', reports: '', registry: '' },
+  sessions: [],
 };
 
 interface HubState extends Snapshot {
@@ -29,6 +25,8 @@ function reduce(s: HubState, e: Action): HubState {
       return { ...s, loaded: true };
     case 'snapshot':
       return { ...e.snapshot, loaded: true };
+    case 'sessions':
+      return { ...s, sessions: e.sessions, activeSessionId: e.activeSessionId };
     case 'transcript':
       return { ...s, messages: e.messages };
     case 'servers_changed':
@@ -75,17 +73,15 @@ function reduce(s: HubState, e: Action): HubState {
 export interface HubStore extends HubState {
   /** true while a run is in progress or the assistant is not idle */
   working: boolean;
-  toasts: Toast[];
-  dismissToast: (id: number) => void;
-  notify: (text: string, kind?: Toast['kind']) => void;
+  notify: (text: string, kind?: 'error' | 'info') => void;
   /** Unwraps a Result; shows an error toast and returns undefined on failure. */
   run: <T>(call: Promise<Result<T>>) => Promise<T | undefined>;
+  /** YOLO mode on/off in one step, no confirmation */
+  toggleYolo: () => Promise<void>;
 }
 
 export function useHubStore(): HubStore {
   const [state, dispatch] = useReducer(reduce, { ...EMPTY, loaded: false });
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const nextId = useRef(1);
 
   useEffect(() => {
     let cancelled = false;
@@ -99,15 +95,10 @@ export function useHubStore(): HubStore {
     };
   }, []);
 
-  const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
-  const notify = useCallback(
-    (text: string, kind: Toast['kind'] = 'info') => {
-      const id = nextId.current++;
-      setToasts((t) => [...t.slice(-3), { id, kind, text }]);
-      setTimeout(() => dismissToast(id), kind === 'error' ? 8000 : 4000);
-    },
-    [dismissToast],
-  );
+  const notify = useCallback((text: string, kind: 'error' | 'info' = 'info') => {
+    if (kind === 'error') toast.error(text, { duration: 8000 });
+    else toast(text);
+  }, []);
   const run = useCallback(
     async <T,>(call: Promise<Result<T>>): Promise<T | undefined> => {
       const r = await call;
@@ -120,8 +111,14 @@ export function useHubStore(): HubStore {
     [notify],
   );
 
+  const yoloNow = !!state.yolo;
+  const toggleYolo = useCallback(async () => {
+    const r = await run(window.hub.setYolo(!yoloNow));
+    if (r !== undefined) notify(yoloNow ? 'YOLO mode off. Approvals are back' : 'YOLO mode on. Nothing waits for approval');
+  }, [run, notify, yoloNow]);
+
   const working = state.busy || (state.state !== 'idle' && state.state !== 'error');
-  return { ...state, busy: working, working, toasts, dismissToast, notify, run };
+  return { ...state, busy: working, working, notify, run, toggleYolo };
 }
 
 export const HubContext = createContext<HubStore | null>(null);

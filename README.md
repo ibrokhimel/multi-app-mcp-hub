@@ -2,10 +2,13 @@
 
 > Status: **Working.** All required functionality is implemented and verified live with 4 MCP servers (see [Testing](#testing-and-verification)).
 
-MCP Hub is a desktop AI assistant (Electron + React) that operates several real applications through the **Model Context Protocol**. You type a request. Claude picks tools from the connected applications and runs them, and you watch every action and approve anything that changes data. The app has two windows:
+MCP Hub is a desktop AI assistant (Electron + React) that operates several real applications through the **Model Context Protocol**. You type a request. Claude picks tools from the connected applications and runs them, and you watch every action and approve anything that changes data. One window, three pages:
 
-- **Dashboard**: connected applications and their tools, a chat, a live activity timeline, approvals, and an *Add application* form.
-- **Dynamic island**: an always-on-top pill at the top of the screen. You can chat from it, it shows what the assistant is doing, and it asks for approvals. Toggle it with `Ctrl+Shift+Space`.
+- **Assistant**: the conversation, approval *work orders* (Allow / Allow for this conversation / Deny), a model picker (Opus / Sonnet / Haiku / Claude Code default), and a live **"This run"** trace that shows each step and which application it ran in.
+- **Activity**: every tool call ever made, filterable (needs you / failed / writes / per application), with arguments, result and an *Open file* button.
+- **Tools**: every tool of every application, its read/write/delete kind, the per-application approval policy, an on/off switch, and a generated form to run any tool by hand.
+
+Plus a sidebar with your **conversations** (grouped by day, renamable, deletable with Undo), a one-line application health button, and a `Ctrl+K` command menu. Applications are added and managed on the Tools page. The sidebar and the side panel can be hidden and resized.
 
 | Connected application | Transport | Tools | Origin |
 |---|---|---|---|
@@ -18,7 +21,7 @@ MCP Hub is a desktop AI assistant (Electron + React) that operates several real 
 
 ## Demo
 - Demo script with the exact prompts: [`demo/demo-script.md`](demo/demo-script.md).
-- Screenshots of a real run, captured by the app's self-driving smoke mode: [`docs/screenshots/`](docs/screenshots/). They show the ready, working, approval and done states for both windows.
+- Screenshots of a real run, captured by the app's self-driving smoke mode: [`docs/screenshots/`](docs/screenshots/). They show the ready, working, approval and done states, the model menu, Activity, Tools, the Add application dialog and the command menu.
 - Reports produced by the cross-application workflows: [`docs/evidence/`](docs/evidence/).
 
 ## Setup and execution
@@ -35,7 +38,7 @@ npm run dev                # builds core + reports server, starts the Electron a
 
 Other commands:
 ```powershell
-npm test                   # 48 unit + integration tests (core + reports server)
+npm test                   # 58 unit + integration tests (core + reports server)
 npm run typecheck
 node packages/core/scripts/live-smoke.mjs "your prompt" [--approve-all]   # headless end-to-end run (real Claude, real servers)
 $env:MCPHUB_SMOKE=1; $env:MCPHUB_SMOKE_PROMPT="..."; npx electron app   # self-driving UI run + screenshots (after npm run build)
@@ -44,10 +47,10 @@ $env:MCPHUB_SMOKE=1; $env:MCPHUB_SMOKE_PROMPT="..."; npx electron app   # self-d
 ## How it works
 ```
  ┌──────────── Electron main (Node) ─────────────┐        ┌──── renderer (React, sandboxed) ────┐
- │ mcp-core  Hub                                  │  IPC   │ Dashboard        Island             │
- │  ├ ServerManager ─ MCP client per server ──────┼─ tool  │  apps · chat ·   pill · chat ·      │
- │  │   (discovery, health, manual calls)         │  list  │  activity ·      approvals          │
- │  ├ AgentRunner ─ Claude Agent SDK ─ Claude Code│ events │  tools · approvals                  │
+ │ mcp-core  Hub                                  │  IPC   │ Sidebar: conversations + health     │
+ │  ├ ServerManager ─ MCP client per server ──────┼─ tool  │ Assistant: chat · approvals ·       │
+ │  │   (discovery, health, manual calls)         │  list  │   model picker · run trace          │
+ │  ├ AgentRunner ─ Claude Agent SDK ─ Claude Code│ events │ Activity · Tools · Ctrl+K menu      │
  │  │   canUseTool → approval policy ─────────────┼───────▶│                                     │
  │  └ ActionLog (data/actions.jsonl)              │◀───────┤ commands: send/stop/approve/deny/…  │
  └───────────────┬────────────────────────────────┘        └─────────────────────────────────────┘
@@ -57,7 +60,7 @@ $env:MCPHUB_SMOKE=1; $env:MCPHUB_SMOKE_PROMPT="..."; npx electron app   # self-d
 1. **Configuration**: `config/servers.json` lists the servers. `${VAR}` placeholders are filled from `.env`, the environment, or `gh auth token`.
 2. **Discovery**: `ServerManager` connects to every enabled server with the official MCP TypeScript SDK and lists its tools (paginated). It classifies each tool as read-only or data-changing from MCP annotations, falling back to a name heuristic marked "guessed" in the UI. It also reports connection errors in plain language.
 3. **Agent loop**: `AgentRunner` sends the request to Claude via the **Claude Agent SDK**, which drives the user's logged-in Claude Code. Only MCP tools are allowed (`tools: []`); there is no shell and no file editing. The user's personal Claude Code settings, plugins and MCP servers are ignored, so runs are reproducible.
-4. **Control**: every tool call passes through `canUseTool`. The server's policy (*Ask for changes* / *Always ask* / *Trusted*) decides whether it runs automatically or waits for **Allow / Allow for this session / Deny**. A denial goes back to Claude, which continues without that action.
+4. **Control**: every tool call passes through `canUseTool`. The server's policy (*Ask for writes* / *Always ask* / *Never ask*) decides whether it runs automatically or waits for **Allow / Allow for this conversation / Deny**. A denial goes back to Claude, which continues without that action.
 5. **Visibility**: the core emits a small event stream (`state`, `tool_call_started/finished`, `approval_required`, `message`, `run_finished` …; see `packages/core/src/events.ts`). Both windows render only from these events. Every action is logged with arguments, result preview, duration and how it was approved.
 
 ## Connecting additional applications
@@ -86,8 +89,10 @@ Any MCP server can be added without code changes:
 ## Technical decisions
 | Decision | Why |
 |---|---|
-| Electron + React + TypeScript (electron-vite) | Node in the main process runs the MCP SDK and stdio servers directly. A transparent, always-on-top island window is easy. Shared with Task 02. |
-| `mcp-core` as a UI-agnostic package | The dashboard, the island and Task 02's voice shell all consume the same event contract. |
+| Electron + React + TypeScript (electron-vite) | Node in the main process runs the MCP SDK and stdio servers directly. Shared with Task 02. |
+| `mcp-core` as a UI-agnostic package | The desktop UI and Task 02's voice shell consume the same event contract. |
+| Model chosen per run | `AgentRunner.model` is read at the start of each run, so switching model keeps the conversation (SDK `resume`). The choice is saved in `data/settings.json`. |
+| Base UI + Sonner + cmdk + NumberFlow (Emil Kowalski's curated list) | Accessible dialogs, menus, toggles and focus handling instead of hand-built ones. Effect-heavy kits (Magic UI, Aceternity) were rejected on purpose. See [`docs/research.md`](docs/research.md). |
 | Claude Agent SDK + Claude Code login | No API key to manage. Streaming, MCP wiring and a permission hook out of the box. |
 | MCP-only tool set (`tools: []`, `strictMcpConfig`, `settingSources: []`) | The assistant can only act through the connected applications, so its behavior doesn't depend on the user's personal setup. |
 | Separate discovery connections | The tools list, health and manual "try it" work even when no run is active. The cost is a second process per stdio server during runs. |
@@ -99,21 +104,34 @@ Any MCP server can be added without code changes:
 Decision records: [`docs/decisions/`](docs/decisions/).
 
 ## UI/UX decisions
-- **Always know what's happening.** A status line shows *Ready / Thinking… / Running filesystem: write_file / Waiting for your approval / error*. The island glyph mirrors it: a soft dot, a pulse, a spinning ring, blinking amber, red.
-- **Control before automation.** Approval cards show the application, the tool, a plain-language reason ("This action changes data") and the exact arguments. *Allow* is the primary button. *Deny* is always available. *Stop* (or `Esc`) cancels a run at any time, including while it waits for approval.
-- **Trust through transparency.** Every assistant message has chips for the tool calls behind it, and clicking a chip opens that action in the activity timeline: arguments, result, duration, and "auto-allowed" vs. "approved by you". Files the assistant creates get an *Open* link, limited to the sandbox.
+The layout was designed first in Vellum (boards exported to [`docs/design/`](docs/design/): Assistant mid-approval, Activity, Tools, Add application, light theme, empty state and the model menu), then built to match. The visual direction came from an **unslop** pass ([heydamir/unslop](https://github.com/heydamir/unslop), CC BY 4.0): audit the old UI, pick a direction, then fix spacing, color, icons, copy, type, layout, details and motion in that order.
+
+- **Direction.** *Watchful, exact, a little warm*: a workshop control desk and its logbook. Graphite neutrals, **one** accent (signal amber) kept for the things that need you, Geist + Geist Mono, sentence case, weights 400/500, a 4px grid, hairline borders, no glows or gradients.
+- **Signature detail.** Every application has a small mono tag (`fs`, `gh`, `rp`, `fc`) used everywhere it appears: sidebar, chips, trace, activity, tools. It makes cross-app workflows readable at a glance (fs → rp).
+- **Always know what's happening.** The header shows *Ready · 4 of 4 applications connected / Thinking / Running filesystem: write_file / Waiting for your approval / Stopped: …*. The **This run** column lists each step live, with its app, timing and how it was allowed; elapsed time and cost update with NumberFlow.
+- **Control before automation.** An approval is a *work order*: which app wants to run which tool, its kind (read, write or delete, or "guessed from the name"), the reason, and the arguments as readable rows. *Allow* is focused so Enter approves (`Shift+Enter` allows the tool for the conversation). **Edit arguments** (`E`) lets you change what Claude proposed before it runs; the action is then marked "edited" and Activity shows both versions. **Deny** (`D`) takes an optional reason that is passed back to Claude, so it can change course instead of guessing. *Stop* (or `Esc`) cancels at any time, including while waiting. After a decision the card folds away and a one-line receipt ("rp create_report · Allowed by you · 2.3s") stays in the conversation. A pending approval brings the Assistant page forward, and the taskbar button flashes when the window is in the background.
+- **Trust through transparency.** Under each answer a collapsible tool tree ("Used 4 tools in Filesystem → Reports") lists every call with its app tag; expanding a row shows the arguments, how it was allowed, and the result. It stays open while the run is live and folds away when it settles. The run trace links each step to the exact action in Activity (arguments, result, duration, "auto-allowed" vs "approved by you"). Files the assistant created get an *Open* button, limited to the sandbox and reports folders.
 - **Errors you can act on.** Connection failures become plain messages (for example "Command not found: uvx", "Authentication failed (401). Check the token…"). Tool failures show the server's own message, and the assistant explains them instead of inventing results.
-- **Two surfaces, one conversation.** The dashboard is for management and inspection. The island is for quick requests without switching windows. The transcript lives in the main process, so both always match. If an approval is needed while the dashboard is hidden, the island expands by itself.
-- **Accessibility.** Full keyboard use (Enter/Shift+Enter, Esc), focus rings, aria-live status, light and dark themes, readable contrast.
+- **YOLO mode and effort.** The composer toolbar has the model picker, an **Effort** picker (Low to Max, or the model's default; sent to the Agent SDK as `effort`) and a **YOLO** toggle. YOLO is one click on, one click off, with no confirmation: every call that would wait for approval runs at once and anything already waiting is allowed. It stays visible: an amber badge in the sidebar (click to turn off), an amber composer border and a note in the run panel. Actions are logged as "Auto-allowed (YOLO)", and disabled applications stay off. The choice is saved in `data/settings.json` (YOLO is always off in the smoke run).
+- **Never lose input, never wait to type.** The composer stays editable during a run: `Enter` queues the next request, shown as a chip (edit or remove it), and it is sent when the run ends (after *Stop* it returns to the composer instead). `↑` recalls earlier prompts. The draft, current page, Activity filters and last Try-it values survive a reload.
+- **Sending and live status.** Enter makes the message **travel up from the composer** to its place with spring physics (closed-form damped spring sampled into compositor keyframes, a small overshoot, about 450 ms; no animation library). The bubble exists at once, without waiting for the main process. While the assistant works, the chat itself shows what is happening: "Thinking" with a seconds counter from the moment of sending, "Running filesystem: read_file" while a tool runs, and the open tool tree from the first tool call (it used to appear only with the first answer text). The model's **reasoning summary** is requested and shown as a collapsible *Reasoning* block (open and streaming while it thinks, "Thought for 4s" when it streamed, plain "Reasoning" when it arrived whole). The status line under the page title is gone; screen readers still get it through a live region. Under reduced motion the bubble does not travel. Plan: [`docs/design/send-and-live-status-plan.md`](docs/design/send-and-live-status-plan.md).
+- **Conversations.** Every conversation is saved (`data/sessions/`, git-ignored) and listed in the sidebar under Today / Yesterday / Previous 7 days / Older. Opening one restores the messages and resumes Claude's own session, so follow-ups keep their context. Rename (`F2`), delete (`Del`, with Undo), arrow keys to move, and all of them in `Ctrl+K`. A new conversation is only listed once you send its first message. Switching is blocked during a run. The run panel follows the open conversation.
+- **Hide, show and resize panels.** `Ctrl+B` hides the sidebar, `Ctrl+\` hides the side panel (run trace, action details, Try-it), `Ctrl+.` is focus mode (both away, again to bring both back). Buttons for the same sit in the sidebar header and at the ends of every page header. Panels slide 180 ms, keep their text laid out while closing, leave the tab order when hidden, and can be dragged to any width (double-click or `Home` resets). Everything is remembered; the side panel starts closed only in narrow windows until you choose. Plan: [`docs/design/layout-and-sessions-plan.md`](docs/design/layout-and-sessions-plan.md).
+- **Fewer steps for common moves.** Copy an answer, Edit or Retry the last request, "Ask Claude to try again" after a failed step, *Run again* (opens the tool in Tools with the same arguments) and *Ask about this* from any action. Applications are added and managed on the Tools page (header button, menu on each application); the sidebar keeps a status line that turns red when one fails. Drop a file anywhere: it is copied into `sandbox/inbox/` and its path goes into the message. Paste a server config (ours or the `mcpServers` shape other clients use) anywhere to add an application. Disable and Remove have **Undo** in the toast.
+- **Motion that explains.** Every animation marks a change of state: the work order rises in and folds away, a finished step settles, a row opened from the trace flashes once, the side panel slides in 8 px, pages cross-fade in 120 ms (View Transitions) while the sidebar stays still. Three durations (120/180/240 ms), ease-out to enter and a shorter ease-in to leave. The only loop is the spinner of work that is running. Under *reduced motion*, movement is removed but short fades stay. Plan: [`docs/design/interaction-plan.md`](docs/design/interaction-plan.md).
+- **In the background.** An approval or a finished long run (5 s or more) shows an OS notification when the window is not focused; clicking it brings the window back.
+- **Progressive disclosure.** Activity and Tools are their own pages instead of crowding the chat. The detail of an action or a tool opens in a side panel only when selected. `Ctrl+K` reaches every page, example prompt, model, reconnect and tool.
+- **Accessibility.** Base UI primitives handle focus trapping, roles and keyboard navigation in dialogs, menus and toggles. Full keyboard use: `Ctrl+1/2/3` pages, `Ctrl+N` new conversation, `Ctrl+K` commands, `?` the shortcuts sheet, `↑ ↓`/`J K` and `/` in Activity and Tools, `Ctrl+Enter` to run a tool, `End` to jump to new output. Page changes move focus to the page heading so screen readers announce them. Visible focus rings, aria-live status, light and dark themes, reduced-motion support.
+- **Removed: the floating island.** An always-on-top second window duplicated the chat and competed with the main window for approvals. One window with clear pages is simpler to understand and to demo.
 
 ## Testing and verification
 | What | How | Result |
 |---|---|---|
-| Core unit tests: config, variables, policy, action log, agent loop with a simulated SDK (auto/approve/deny/session-allow/fail/cancel/resume/login error) | `npm test` | 29 passed |
+| Core unit tests: config, variables, policy, action log, agent loop with a simulated SDK (auto/approve/deny/session-allow/fail/cancel/resume/model switch/edited arguments/deny reason/YOLO/effort/resume session/reasoning events/login error) | `npm test` | 39 passed |
 | Core integration: real filesystem + reports servers over stdio; Hub add/edit/disable/remove persisted to a registry | `npm test` | 12 passed |
 | Reports server: tools, annotations, md+docx, overwrite guard, path traversal, list/read/append/delete | `npm test` | 7 passed |
 | Live end-to-end (real Claude + real servers) | `live-smoke.mjs` | See [`docs/testing.md`](docs/testing.md) |
-| Real app UI, self-driving | `MCPHUB_SMOKE=1` | 0 renderer errors, 8 screenshots, run ok |
+| Real app UI, self-driving: runs a prompt, queues a message mid-run, opens the argument editor and approves with a real `Enter` key press, then tours every page, dialog and shortcut (Ctrl+2, `?`, app filter, receipt → Activity, paste a config) | `MCPHUB_SMOKE=1` | 0 renderer errors, 30 screenshots (including four frames of the send animation), two conversations created and switched, panels toggled by keyboard, run ok, approved by keyboard; effort `low` accepted; YOLO write ran with 0 prompts and was logged `yolo` |
 
 Verified live cross-application workflows:
 1. **FreeCAD → Reports**: plate created in FreeCAD, design state read back, then `freecad-plate-report.md/.docx` written. [Evidence](docs/evidence/freecad-plate-report.md).
@@ -130,6 +148,15 @@ Full log: [`docs/testing.md`](docs/testing.md).
 | electron-vite, Vite | 6.0, 8.3 | Build | External |
 | React, react-dom | 19.3 | UI | External |
 | react-markdown, remark-gfm | 10.1, 4.0 | Markdown rendering in chat | External |
+| Base UI (`@base-ui/react`) | 1.9 | Accessible dialog, alert dialog, menu, toggle group, radio, switch, tooltip | External |
+| Sonner, cmdk, NumberFlow | 2.0, 1.1, 0.6 | Toasts, `Ctrl+K` command menu, animated numbers | External |
+| Tailwind CSS v4 (utilities only), tailwind-merge | 4.3, 3.7 | Styling for shadcn-style components in `components/ui` | External |
+| `ai-thinking-and-tool-calls` component | — | Tool-call tree under each answer (rail, expandable rows with arguments and results) | External (shadcn-style community component; copied, with its lost `
+` escapes restored and a patch to show rows that arrive live) |
+| react-virtuoso, clsx, lucide-react | 4.18, 2.1, 1.70 | Virtualized activity table, class names, icons | External |
+| Geist, Geist Mono (`@fontsource-variable`) | 5.3 | Typefaces, bundled locally | External (OFL) |
+| Vellum | — | Design tool: layout designed before coding | External tool |
+| unslop skill (heydamir) | — | UI audit and redesign method | External (CC BY 4.0) |
 | @modelcontextprotocol/sdk | 1.32 | MCP client (core) and server (reports) | External |
 | @anthropic-ai/claude-agent-sdk | 0.3.331 | Agent loop via the Claude Code CLI | External |
 | Claude Code CLI / Claude (Anthropic) | 2.1 | LLM and tool selection (user's login) | External service |
@@ -142,7 +169,7 @@ Full log: [`docs/testing.md`](docs/testing.md).
 | FreeCAD 1.1 + `uv` | — | CAD application, Python runner | External |
 | **mcp-core** (`packages/core`) | — | Registry, discovery, agent runner, approvals, action log, event contract | **Own** |
 | **Reports MCP server** (`packages/reports-server`) | — | Markdown/DOCX report tools | **Own** (built by a Claude Code sub-agent from the author's spec, reviewed and fixed by the author) |
-| **Electron app** (`app/`) | — | Main process, IPC, smoke mode, dashboard + island UI | **Own** (renderer built by a Claude Code sub-agent from the author's spec, verified with screenshots) |
+| **Electron app** (`app/`) | — | Main process, IPC, settings, smoke mode, UI | **Own** (first renderer by a Claude Code sub-agent; the redesigned renderer by Claude Code from the author's Vellum design, verified with screenshots) |
 | **FreeCAD MCP server + addon** | — | From Task 01 | **Own** (Task 01) |
 
 **AI-assisted development (disclosed):** built with Claude Code. The author wrote the architecture, the core, the main process and the specs. Two sub-agents implemented the reports server and the renderer from those specs. Everything was then integrated, reviewed, tested live and fixed (for example the filesystem roots sandbox issue and filename normalization).
@@ -152,10 +179,11 @@ Full log: [`docs/testing.md`](docs/testing.md).
 - **OAuth MCP servers** (interactive browser login) aren't supported yet. Token/header auth is.
 - **FreeCAD**: during early live runs FreeCAD 1.1 closed twice right after `create_plate`. Three later runs, including concurrent clients, couldn't reproduce it. When it happens, the app reports it cleanly ("FreeCAD is not reachable…").
 - **Two connections per stdio server during a run** (discovery + agent). Harmless for the tested servers, but servers that allow only one client would need a shared connection.
-- The island window is resized instantly; only the pill's contents animate.
-- "Try it" in the Tools tab uses a JSON editor pre-filled from the schema, not a generated form.
+- The *Try it* form is generated for simple fields (text, number, boolean, enum); nested objects and arrays are typed as JSON.
+- Manual tool runs from Tools skip the approval prompt (the user is the one clicking Run).
+- One run at a time: switching or starting a conversation waits until the current run finishes or is stopped. Conversations are stored locally in `data/sessions/` (one JSON file each) and are not synced or searchable yet.
 - No per-tool policy overrides yet (policy is per server).
-- Each run costs Claude usage (about $0.03–0.33 per request in testing, shown in the header).
+- Each run costs Claude usage (about $0.03–0.36 per request in testing, shown in the run trace). Haiku is cheaper for simple lookups.
 
 ## Next steps
 1. Package with electron-builder (unpack the Agent SDK binary) and add a tray icon.

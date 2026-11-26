@@ -24,7 +24,7 @@ function fakeServers(): ServerManager {
 }
 
 /** Simulates the Agent SDK: assistant tool_use -> canUseTool -> tool_result -> final text -> result. */
-function fakeQuery(calls: { tool: string; output: string; isError?: boolean }[], capture: { options?: Options }): QueryFn {
+function fakeQuery(calls: { tool: string; output: string; isError?: boolean }[], capture: { options?: Options; perms?: unknown[] }): QueryFn {
   return async function* ({ options }) {
     capture.options = options;
     const base = { parent_tool_use_id: null, uuid: 'u', session_id: 'sess-1' };
@@ -34,6 +34,7 @@ function fakeQuery(calls: { tool: string; output: string; isError?: boolean }[],
       const name = `mcp__fs__${c.tool}`;
       yield { type: 'assistant', ...base, message: { content: [{ type: 'tool_use', id, name, input: { path: 'a' } }] } } as unknown as SDKMessage;
       const perm = await options!.canUseTool!(name, { path: 'a' }, { signal: options!.abortController!.signal, toolUseID: id } as never);
+      (capture.perms ??= []).push(perm);
       const denied = perm.behavior === 'deny';
       yield {
         type: 'user', ...base,
@@ -91,6 +92,123 @@ describe('AgentRunner', () => {
     expect(events.find((e) => e.type === 'tool_call_finished')).toMatchObject({ ok: false, error: 'Denied by user' });
   });
 
+  it('runs edited arguments and records the original ones', async () => {
+    const cap: { options?: Options; perms?: unknown[] } = {};
+    const { events, actions, runner } = setup(fakeQuery([{ tool: 'write_file', output: 'ok' }], cap));
+    const done = runner.run('write a');
+    await new Promise((r) => setTimeout(r, 0));
+    const req = events.find((e) => e.type === 'approval_required') as { id: string };
+    expect(() => runner.approve(req.id, false, [] as never)).toThrow(/JSON object/);
+    runner.approve(req.id, false, { path: 'b' });
+    await done;
+    expect(cap.perms![0]).toEqual({ behavior: 'allow', updatedInput: { path: 'b' } });
+    expect(actions.list()[0]).toMatchObject({ status: 'succeeded', approval: 'user', edited: true, args: { path: 'b' }, originalArgs: { path: 'a' } });
+  });
+
+  it('does not mark unchanged arguments as edited', async () => {
+    const cap: { options?: Options; perms?: unknown[] } = {};
+    const { events, actions, runner } = setup(fakeQuery([{ tool: 'write_file', output: 'ok' }], cap));
+    const done = runner.run('write a');
+    await new Promise((r) => setTimeout(r, 0));
+    runner.approve((events.find((e) => e.type === 'approval_required') as { id: string }).id, false, { path: 'a' });
+    await done;
+    expect(actions.list()[0].edited).toBeUndefined();
+  });
+
+  it('passes the denial reason to Claude and the log', async () => {
+    const cap: { options?: Options; perms?: unknown[] } = {};
+    const { events, actions, runner } = setup(fakeQuery([{ tool: 'write_file', output: 'ok' }], cap));
+    const done = runner.run('write a');
+    await new Promise((r) => setTimeout(r, 0));
+    runner.deny((events.find((e) => e.type === 'approval_required') as { id: string }).id, '  write to notes.md instead ');
+    await done;
+    expect((cap.perms![0] as { message: string }).message).toContain('"write to notes.md instead"');
+    expect(actions.list()[0]).toMatchObject({ status: 'denied', denyReason: 'write to notes.md instead', error: 'Denied by user: write to notes.md instead' });
+  });
+
+  it('YOLO mode runs write tools at once and logs them as yolo', async () => {
+    const { events, actions, runner } = setup(fakeQuery([{ tool: 'write_file', output: 'ok' }], {}));
+    runner.yolo = true;
+    await runner.run('write a');
+    expect(events.find((e) => e.type === 'approval_required')).toBeUndefined();
+    expect(actions.list()[0]).toMatchObject({ status: 'succeeded', approval: 'yolo' });
+  });
+
+  it('switching YOLO on allows what is already waiting', async () => {
+    const { events, actions, runner } = setup(fakeQuery([{ tool: 'write_file', output: 'ok' }], {}));
+    const done = runner.run('write a');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(runner.currentState).toBe('awaiting_approval');
+    expect(runner.approveAllPending()).toBe(1);
+    await done;
+    expect(events.filter((e) => e.type === 'approval_required')).toHaveLength(1);
+    expect(actions.list()[0]).toMatchObject({ status: 'succeeded', approval: 'user' });
+  });
+
+  it('passes the effort level to the SDK only when one is set', async () => {
+    const cap: { options?: Options } = {};
+    const { runner } = setup(fakeQuery([], cap));
+    await runner.run('hi');
+    expect(cap.options).not.toHaveProperty('effort');
+    runner.effort = 'low';
+    await runner.run('hi again');
+    expect(cap.options).toMatchObject({ effort: 'low' });
+  });
+
+  it('resumes a stored session and forgets per-conversation approvals', async () => {
+    const cap: { options?: Options } = {};
+    const { events, runner } = setup(fakeQuery([{ tool: 'write_file', output: 'ok' }], cap));
+    const first = runner.run('write');
+    await new Promise((r) => setTimeout(r, 0));
+    runner.approve((events.find((e) => e.type === 'approval_required') as { id: string }).id, true);
+    await first;
+    expect(runner.session).toBe('sess-1');
+    runner.resume('older-session');
+    expect(runner.session).toBe('older-session');
+    const second = runner.run('write again');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(cap.options).toMatchObject({ resume: 'older-session' });
+    expect(events.filter((e) => e.type === 'approval_required')).toHaveLength(2);
+    runner.approve((events.filter((e) => e.type === 'approval_required').at(-1) as { id: string }).id);
+    await second;
+    runner.resume(undefined);
+    expect(runner.session).toBeUndefined();
+  });
+
+  it('streams the reasoning summary as thinking events and asks the model for it', async () => {
+    const cap: { options?: Options } = {};
+    const events: CoreEvent[] = [];
+    const base = { parent_tool_use_id: null, uuid: 'u', session_id: 'sess-1' };
+    const query: QueryFn = async function* ({ options }) {
+      cap.options = options;
+      yield { type: 'stream_event', ...base, event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } } as unknown as SDKMessage;
+      yield { type: 'stream_event', ...base, event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Look at ' } } } as unknown as SDKMessage;
+      yield { type: 'stream_event', ...base, event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'the folder.' } } } as unknown as SDKMessage;
+      yield { type: 'assistant', ...base, message: { content: [{ type: 'thinking', thinking: 'Look at the folder.' }, { type: 'text', text: 'Done.' }] } } as unknown as SDKMessage;
+      yield { type: 'result', subtype: 'success', is_error: false, result: 'Done.', total_cost_usd: 0, ...base } as unknown as SDKMessage;
+    };
+    const runner = new AgentRunner({ rootDir: '.', servers: fakeServers(), actions: new ActionLog(), emit: (e) => events.push(e), query });
+    await runner.run('hi');
+    expect(cap.options).toMatchObject({ thinking: { type: 'adaptive', display: 'summarized' } });
+    const thinking = events.filter((e) => e.type === 'thinking');
+    expect(thinking).toEqual([
+      { type: 'thinking', text: 'Look at ', block: 1, partial: true },
+      { type: 'thinking', text: 'Look at the folder.', block: 1, partial: true },
+    ]);
+  });
+
+  it('delivers reasoning that was not streamed from the final message', async () => {
+    const events: CoreEvent[] = [];
+    const base = { parent_tool_use_id: null, uuid: 'u', session_id: 'sess-1' };
+    const query: QueryFn = async function* () {
+      yield { type: 'assistant', ...base, message: { content: [{ type: 'thinking', thinking: 'All at once.' }, { type: 'text', text: 'Ok.' }] } } as unknown as SDKMessage;
+      yield { type: 'result', subtype: 'success', is_error: false, result: 'Ok.', total_cost_usd: 0, ...base } as unknown as SDKMessage;
+    };
+    const runner = new AgentRunner({ rootDir: '.', servers: fakeServers(), actions: new ActionLog(), emit: (e) => events.push(e), query });
+    await runner.run('hi');
+    expect(events.filter((e) => e.type === 'thinking')).toEqual([{ type: 'thinking', text: 'All at once.', block: 1, partial: false }]);
+  });
+
   it('remembers "allow for this session"', async () => {
     const { events, runner } = setup(fakeQuery([{ tool: 'write_file', output: 'ok' }, { tool: 'write_file', output: 'ok' }], {}));
     const done = runner.run('write twice');
@@ -130,6 +248,16 @@ describe('AgentRunner', () => {
     runner.approve((events.filter((e) => e.type === 'approval_required').at(-1) as { id: string }).id);
     await followUp;
     expect(cap.options!.resume).toBe('sess-1');
+  });
+
+  it('uses the model chosen before each run and keeps the session', async () => {
+    const cap: { options?: Options } = {};
+    const { runner } = setup(fakeQuery([{ tool: 'read_file', output: 'x' }], cap));
+    await runner.run('one');
+    expect(cap.options!.model).toBeUndefined();
+    runner.model = 'claude-haiku-5-5';
+    await runner.run('two');
+    expect(cap.options).toMatchObject({ model: 'claude-haiku-5-5', resume: 'sess-1' });
   });
 
   it('turns SDK failures into a readable error state', async () => {
