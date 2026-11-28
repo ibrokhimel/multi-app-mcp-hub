@@ -20,6 +20,7 @@ Plus a sidebar with your **conversations** (grouped by day, renamable, deletable
 ![Dashboard after a cross-application run](docs/screenshots/dashboard-04-done.png)
 
 ## Demo
+- Video: [`demo/demo.mp4`](demo/demo.mp4) (2 min 40 s, captions, no audio). It is a screen recording of the real app with real Claude (Haiku, low effort) and real servers, driven by [`demo/record_video.mjs`](demo/record_video.mjs) (Playwright for Electron + ffmpeg `gdigrab`). It shows the connected applications, tool discovery, a GitHub → reports workflow with an approval work order, a failed filesystem call and how the assistant recovers, the Activity log, and adding an application by pasting a config. Recorded actions: `github.get_me` and `github.search_repositories` (auto-allowed reads), `reports.create_report` (allowed by the user), `filesystem.read_text_file` (failed: file does not exist), `filesystem.search_files`. To re-record: `npm run build`, set `"yolo": false` in `data/settings.json`, then `node demo/record_video.mjs <repo-root> <output-dir>` with the `playwright` npm package installed.
 - Demo script with the exact prompts: [`demo/demo-script.md`](demo/demo-script.md).
 - Screenshots of a real run, captured by the app's self-driving smoke mode: [`docs/screenshots/`](docs/screenshots/). They show the ready, working, approval and done states, the model menu, Activity, Tools, the Add application dialog and the command menu.
 - Reports produced by the cross-application workflows: [`docs/evidence/`](docs/evidence/).
